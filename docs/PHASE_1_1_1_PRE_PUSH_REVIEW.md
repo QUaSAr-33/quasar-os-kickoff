@@ -125,13 +125,26 @@ All modifications across commits `2bd691c` and `42ca15c` were inspected in detai
 * **Section Audit:**
   ```ini
   [Build]
-  CacheDirectory=images/build/cache
-  BuildDirectory=images/build/build
+  CacheDirectory=../build/cache
+  BuildDirectory=../build/build
+  PackageCacheDirectory=../build/pkgcache
+
+  [Output]
+  Format=disk
+  ManifestFormat=json
+  Output=quasar-os-0.1.1.1-x86_64
+  OutputDirectory=../../artifacts/phase-1.1.1
+  SplitArtifacts=yes
   ```
 * **Audit Findings:**
-  1. Corrected `[Config]` to `[Build]` to adhere to mkosi configuration schema.
-  2. Verified that Universal build options are recognized without producing parser warnings.
-  3. Retains reproducible repository mirror snapshot pinning (`https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/`).
+  1. **Relative Path Resolution from Config Root:** Because mkosi is invoked with `-C images/mkosi`, mkosi resolves relative paths relative to `images/mkosi`.
+     - `OutputDirectory=../../artifacts/phase-1.1.1` correctly resolves to `${REPO_ROOT}/artifacts/phase-1.1.1`.
+     - `CacheDirectory=../build/cache` correctly resolves to `${REPO_ROOT}/images/build/cache`.
+     - `BuildDirectory=../build/build` correctly resolves to `${REPO_ROOT}/images/build/build`.
+     - `PackageCacheDirectory=../build/pkgcache` correctly resolves to `${REPO_ROOT}/images/build/pkgcache`.
+  2. **Force & Wipe Semantics in mkosi v26:** In mkosi v26, a single `--force` only replaces existing output artifacts; build directory cleanup requires `--wipe-build-dir` (or `--force` twice). `scripts/build-image-hardened.sh` invokes `mkosi --debug --force --wipe-build-dir build` so that any incomplete rootfs state in `BuildDirectory` (`../build/build`) is cleanly wiped between outer attempts. Meanwhile, `PackageCacheDirectory` (`../build/pkgcache`) resides strictly outside `BuildDirectory` and is preserved across all attempts.
+  3. **Universal Build Options:** Verified section placement under `[Build]` and `[Output]`.
+  4. **Reproducible Snapshot Pinning:** Preserves cryptographic mirror snapshot (`https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/`).
 
 ---
 
@@ -159,6 +172,8 @@ All modifications across commits `2bd691c` and `42ca15c` were inspected in detai
      - `actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2`
      - `actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3`
   4. **Job Timeout:** Hard timeout enforced at `timeout-minutes: 90`.
+  5. **Host APT Precedence:** The GitHub runner image (`ubuntu26/20261122.9`) provides `/etc/apt/apt.conf.d/zz-retries` setting `Retries=1` and `Timeout=15`. The workflow retains the runner file untouched, deploys `/etc/apt/apt.conf.d/zzz-quasar-retries.conf` (sorting alphabetically after `zz-` to guarantee precedence), verifies via `apt-config dump`, and passes explicit command-line `-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::http::Pipeline-Depth=0 -o Acquire::https::Pipeline-Depth=0` to `apt-get` calls.
+  6. **Conditional Upload Isolation:** Main OS artifacts require `if: success()`, while failure diagnostics (`build.log`, `build-attempt-*.log`, `security-audit.md`) require `if: failure()` with `if-no-files-found: warn`.
 
 ---
 
@@ -198,6 +213,9 @@ All modifications across commits `2bd691c` and `42ca15c` were inspected in detai
 2. **Volatile Root Overlay Dependency:**
    * QEMU runs with `-drive file=...,format=qcow2,snapshot=on`.
    * Any state modified during the interactive boot test (including the temporary password applied to `quasar` by `quasar-apply-test-credential`) resides exclusively in RAM and is discarded when QEMU shuts down.
+3. **Dynamic Network Outage Duration:**
+   * Resilience against upstream mirror outages depends dynamically on the number of failing packages, individual 30s socket timeouts, 5 package-level retries (`Acquire::Retries "5"`), and linear outer backoff sleeps (15s before attempt 2, 30s before attempt 3). It is not a fixed duration.
+   * `Acquire::http::Pipeline-Depth "0"` prevents pipeline queue stalling on plaintext HTTP, while HTTPS 503 errors from `snapshot.ubuntu.com` are server-side gateway/rate-limiting responses mitigated by retries and backoff.
 
 ---
 

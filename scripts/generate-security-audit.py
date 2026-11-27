@@ -42,6 +42,36 @@ def record(check_id, title, status, evidence, notes=""):
         "notes": notes
     })
 
+# 0. Build Pipeline & Image Generation
+qcow2_exists = os.path.exists(QCOW2_IMAGE) and os.path.getsize(QCOW2_IMAGE) > 0
+build_succeeded = "Phase 1.1.1 Build Complete!" in build_text and qcow2_exists
+if build_succeeded:
+    record(
+        "SEC-00",
+        "Image Build Execution & Output Generation",
+        "PASS",
+        f"Native mkosi build completed successfully; QCOW2 image generated ({os.path.getsize(QCOW2_IMAGE)} bytes).",
+        "Build pipeline completed with zero fatal errors."
+    )
+elif "FATAL" in build_text or not qcow2_exists:
+    fatal_lines = [line.strip() for line in build_text.splitlines() if "FATAL" in line or "503" in line or "Error" in line]
+    evidence = fatal_lines[-1] if fatal_lines else "mkosi build failed or QCOW2 image was not generated."
+    record(
+        "SEC-00",
+        "Image Build Execution & Output Generation",
+        "FAIL",
+        evidence,
+        "Build stage failed. Downstream artifacts and verification cannot be certified."
+    )
+else:
+    record(
+        "SEC-00",
+        "Image Build Execution & Output Generation",
+        "NOT RUN",
+        "Build log not found or build has not run.",
+        "N/A"
+    )
+
 # 1. Builder Isolation Model
 if "Running native mkosi build inside disposable runner VM" in build_text or os.getenv("GITHUB_ACTIONS") == "true":
     record(
@@ -217,6 +247,25 @@ record(
     "Preservation is guaranteed by boundary design: build pipeline makes zero calls to local machines."
 )
 
+# Compute Overall Audit Verdict
+critical_ids = ["SEC-00", "SEC-01", "SEC-02", "SEC-03", "SEC-04", "SEC-05", "SEC-06", "SEC-07"]
+critical_checks = [r for r in results if r["id"] in critical_ids]
+any_fail = any(r["status"] == "FAIL" for r in critical_checks)
+any_not_run = any(r["status"] in ["NOT RUN", "NOT VERIFIED"] for r in critical_checks)
+
+if any_fail or any_not_run or not build_succeeded:
+    overall_verdict = "FAILED / INCOMPLETE"
+    verdict_badge = """> [!WARNING]
+> ### OVERALL AUDIT STATUS: FAILED / INCOMPLETE
+> One or more build, security, or boot verification checks did not complete or pass. Generating this audit report documents the pipeline state and does NOT certify the build as passing.
+"""
+else:
+    overall_verdict = "PASSED"
+    verdict_badge = """> [!IMPORTANT]
+> ### OVERALL AUDIT STATUS: PASSED
+> All observable builder isolation, security lockdown, UKI packaging, and authenticated boot milestones passed successfully.
+"""
+
 # Generate Markdown Document
 md = f"""# QUASAR OS Phase 1.1.1 Builder Security Audit Report
 
@@ -224,6 +273,11 @@ md = f"""# QUASAR OS Phase 1.1.1 Builder Security Audit Report
 **Product:** QUASAR OS 0.1.1.1 (Phase 1.1.1 Hardened Foundation)  
 **Governing Standard:** AGENTS.md, docs/PHASE_1_1_1_HARDENING_PLAN.md  
 **Generated At:** {os.popen('date -u "+%Y-%m-%dT%H:%M:%SZ"').read().strip()}  
+**Overall Verdict:** {overall_verdict}  
+
+---
+
+{verdict_badge}
 
 ---
 

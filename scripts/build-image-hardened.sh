@@ -10,7 +10,7 @@ ARTIFACTS_DIR="${REPO_ROOT}/artifacts/phase-1.1.1"
 LOG_FILE="${ARTIFACTS_DIR}/build.log"
 BUILD_DIR="${REPO_ROOT}/images/build"
 
-mkdir -p "${ARTIFACTS_DIR}" "${BUILD_DIR}/cache" "${BUILD_DIR}/build"
+mkdir -p "${ARTIFACTS_DIR}" "${BUILD_DIR}/cache" "${BUILD_DIR}/build" "${BUILD_DIR}/pkgcache"
 exec > >(tee -a "${LOG_FILE}") 2>&1
 
 echo "=========================================================="
@@ -21,14 +21,67 @@ echo "Host Architecture: $(uname -m)"
 echo "Artifact Directory: ${ARTIFACTS_DIR}"
 echo "=========================================================="
 
-# 1. Run mkosi build with sudo inside disposable runner VM
+# 1. Run mkosi build with sudo inside disposable runner VM with bounded retries for transient network errors
 echo "[1/4] Running native mkosi build inside disposable runner VM..."
-sudo mkosi -C "${REPO_ROOT}/images/mkosi" --force build
 
-# Restore ownership of artifacts and build directories to runner user
-CURRENT_UID="$(id -u)"
-CURRENT_GID="$(id -g)"
-sudo chown -R "${CURRENT_UID}:${CURRENT_GID}" "${ARTIFACTS_DIR}" "${BUILD_DIR}"
+# Log resolved mkosi configuration summary and directory paths before building
+echo "[-] Inspecting resolved mkosi configuration and directory paths..."
+sudo mkosi -C "${REPO_ROOT}/images/mkosi" summary 2>&1 || true
+
+MAX_ATTEMPTS=3
+ATTEMPT=1
+BUILD_SUCCESS=0
+
+while [[ ${ATTEMPT} -le ${MAX_ATTEMPTS} ]]; do
+    echo "[-] Executing mkosi build (attempt ${ATTEMPT} of ${MAX_ATTEMPTS})..."
+    ATTEMPT_LOG="${ARTIFACTS_DIR}/build-attempt-${ATTEMPT}.log"
+    
+    # Run mkosi with --force (to allow overwriting output artifacts) and --wipe-build-dir
+    # (to wipe incomplete/dirty rootfs state from BuildDirectory after an interrupted package installation).
+    # PackageCacheDirectory (pkgcache) resides outside BuildDirectory and is preserved across retries.
+    BUILD_EXIT=0
+    sudo mkosi -C "${REPO_ROOT}/images/mkosi" --debug --force --wipe-build-dir build 2>&1 | tee "${ATTEMPT_LOG}" || BUILD_EXIT=$?
+    
+    # Restore ownership of artifacts and build directories to runner user immediately
+    CURRENT_UID="$(id -u)"
+    CURRENT_GID="$(id -g)"
+    sudo chown -R "${CURRENT_UID}:${CURRENT_GID}" "${ARTIFACTS_DIR}" "${BUILD_DIR}"
+    
+    if [[ ${BUILD_EXIT} -eq 0 ]]; then
+        echo "  [PASS] mkosi build succeeded on attempt ${ATTEMPT}."
+        BUILD_SUCCESS=1
+        break
+    fi
+    
+    echo "WARNING: mkosi build failed with exit code ${BUILD_EXIT} on attempt ${ATTEMPT}."
+    
+    if [[ ${ATTEMPT} -ge ${MAX_ATTEMPTS} ]]; then
+        echo "FATAL: mkosi build failed after ${MAX_ATTEMPTS} attempts. Exhausted retry allowance."
+        break
+    fi
+    
+    # Inspect attempt log for recognized transient errors
+    # HTTP 5xx (503 Service Unavailable, 502, 504), connection timeouts, connection resets, DNS resolution failures
+    TRANSIENT_MATCH="$(grep -iE "(HTTP/[0-9.]+ 50[0-9]|503 Service Unavailable|502 Bad Gateway|504 Gateway Timeout|500 Internal Server Error|Connection timed out|Operation timed out|Cannot initiate the connection to|Could not connect to|Connection reset by peer|Temporary failure resolving)" "${ATTEMPT_LOG}" | head -n 3 || true)"
+    
+    if [[ -n "${TRANSIENT_MATCH}" ]]; then
+        BACKOFF_SECONDS=$(( ATTEMPT * 15 ))
+        echo "[-] Detected recognized transient network error:"
+        echo "${TRANSIENT_MATCH}" | sed 's/^/    /'
+        echo "[-] Package cache in ${BUILD_DIR}/pkgcache is preserved. Backing off for ${BACKOFF_SECONDS}s before attempt $((ATTEMPT + 1))..."
+        sleep "${BACKOFF_SECONDS}"
+        ATTEMPT=$(( ATTEMPT + 1 ))
+    else
+        echo "FATAL: mkosi build failure does not match recognized transient network errors."
+        echo "FATAL: Non-transient failure detected. Aborting retries to prevent masking permanent defects."
+        break
+    fi
+done
+
+if [[ ${BUILD_SUCCESS} -ne 1 ]]; then
+    echo "FATAL: mkosi build was not successful. Aborting pipeline."
+    exit 1
+fi
 
 RAW_IMAGE="${ARTIFACTS_DIR}/quasar-os-0.1.1.1-x86_64.raw"
 QCOW2_IMAGE="${ARTIFACTS_DIR}/quasar-os-0.1.1.1-x86_64.qcow2"

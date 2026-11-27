@@ -29,10 +29,38 @@ jobs:
         run: |
           ./scripts/preflight-runner.sh
 
+      - name: "Configure Bounded APT Network Resilience on Runner Host"
+        run: |
+          sudo mkdir -p /etc/apt/apt.conf.d
+          # Create drop-in with alphabetical precedence (zzz-) to override runner zz-retries (Retries=1, Timeout=15)
+          sudo tee /etc/apt/apt.conf.d/zzz-quasar-retries.conf << 'EOF'
+          // QUASAR OS Runner Host APT Network Resilience
+          // Increases Acquire::Retries from default to 5 for additional resilience against transient mirror errors.
+          // Sets connection and transfer timeouts to 30s to detect stalled connections early.
+          // Disables pipelining (Pipeline-Depth 0) to ensure sequential request processing.
+          Acquire::Retries "5";
+          Acquire::http::Timeout "30";
+          Acquire::https::Timeout "30";
+          Acquire::http::Pipeline-Depth "0";
+          Acquire::https::Pipeline-Depth "0";
+          EOF
+          # Validate effective configuration on runner host
+          apt-config dump | grep -iE 'Acquire::(Retries|http::Timeout|https::Timeout|http::Pipeline-Depth|https::Pipeline-Depth)'
+
       - name: "Install Build Prerequisites in Disposable Runner VM"
         run: |
-          sudo apt-get update
+          sudo apt-get update \
+            -o Acquire::Retries=5 \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::http::Pipeline-Depth=0 \
+            -o Acquire::https::Pipeline-Depth=0
           sudo apt-get install -y --no-install-recommends \
+            -o Acquire::Retries=5 \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::http::Pipeline-Depth=0 \
+            -o Acquire::https::Pipeline-Depth=0 \
             mkosi \
             systemd-ukify \
             systemd-boot \
@@ -71,6 +99,7 @@ jobs:
           python3 ./scripts/generate-security-audit.py
 
       - name: "Upload Phase 1.1.1 Hardened Artifacts"
+        if: success()
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
         with:
           name: quasar-os-0.1.1.1-hardened-artifacts
@@ -85,3 +114,15 @@ jobs:
             artifacts/phase-1.1.1/security-audit.md
           retention-days: 30
           if-no-files-found: error
+
+      - name: "Upload Phase 1.1.1 Failure Diagnostics"
+        if: failure()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: quasar-os-0.1.1.1-failure-diagnostics
+          path: |
+            artifacts/phase-1.1.1/build.log
+            artifacts/phase-1.1.1/build-attempt-*.log
+            artifacts/phase-1.1.1/security-audit.md
+          retention-days: 14
+          if-no-files-found: warn
