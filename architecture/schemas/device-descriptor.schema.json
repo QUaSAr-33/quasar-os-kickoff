@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/device-descriptor.json",
+  "title": "DeviceDescriptor",
+  "description": "Standardized identity, topology, and capability descriptor for hardware devices detected by quasard-hardware (Metadata Plane Only).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "device_urn",
+    "device_class",
+    "subsystem",
+    "identity",
+    "system_paths",
+    "capabilities",
+    "state"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.1.0"
+    },
+    "device_urn": {
+      "type": "string",
+      "description": "Deterministic persistent uniform resource name, e.g. urn:quasar:device:usb:v0483_p374b:sn066eff53",
+      "pattern": "^urn:quasar:device:[a-z0-9_-]+:[a-z0-9_#-]+(:[a-z0-9_#-]+)*$"
+    },
+    "device_class": {
+      "type": "string",
+      "enum": [
+        "serial_uart",
+        "microcontroller",
+        "debug_probe",
+        "can_interface",
+        "camera_v4l2",
+        "sensor_iio",
+        "network_daq",
+        "unknown"
+      ]
+    },
+    "subsystem": {
+      "type": "string",
+      "enum": ["tty", "usb", "net", "video4linux", "iio", "can", "pci"]
+    },
+    "identity": {
+      "type": "object",
+      "required": ["vendor_id", "product_id"],
+      "properties": {
+        "vendor_id": { "type": "string", "pattern": "^[0-9a-fA-F]{4}$" },
+        "product_id": { "type": "string", "pattern": "^[0-9a-fA-F]{4}$" },
+        "serial_number": { "type": ["string", "null"] },
+        "fallback_topology_used": { "type": "boolean", "default": false },
+        "manufacturer": { "type": ["string", "null"] },
+        "product_name": { "type": ["string", "null"] },
+        "firmware_version": { "type": ["string", "null"] }
+      }
+    },
+    "system_paths": {
+      "type": "object",
+      "required": ["sysfs_path", "primary_node"],
+      "properties": {
+        "sysfs_path": { "type": "string" },
+        "primary_node": { "type": "string", "description": "e.g. /dev/ttyACM0, /dev/video0, or can0" },
+        "stable_symlink": { "type": "string", "description": "e.g. /dev/quasar/by-id/stm32f4-nucleo-01" },
+        "bus_topology": { "type": "string", "description": "e.g. 1-2.4:1.0" }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "baud_rates": { "type": "array", "items": { "type": "integer" } },
+        "max_packet_size": { "type": "integer" },
+        "protocols": { "type": "array", "items": { "type": "string" } },
+        "supported_video_formats": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "format": { "type": "string" },
+              "width": { "type": "integer" },
+              "height": { "type": "integer" },
+              "fps": { "type": "number" }
+            }
+          }
+        },
+        "programmable": { "type": "boolean" },
+        "flasher_tool": { "type": ["string", "null"] }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["connection_status", "claim_status"],
+      "properties": {
+        "connection_status": { "type": "string", "enum": ["connected", "disconnected", "debouncing", "error"] },
+        "claim_status": { "type": "string", "enum": ["available", "claimed_exclusive", "claimed_shared"] },
+        "claimed_by_project_id": { "type": ["string", "null"] },
+        "claimed_by_pid": { "type": ["integer", "null"] },
+        "connected_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

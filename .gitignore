@@ -1,0 +1,26 @@
+# Ignore build directories and caches
+images/build/
+.cache/
+/tmp/
+
+# Ignore large binary images (stored as GitHub Actions artifacts)
+*.raw
+*.qcow2
+*.img
+*.efi
+*.initrd
+*.vmlinuz
+artifacts/*/*.qcow2
+artifacts/*/*.raw
+artifacts/*/*.img
+artifacts/*/*.efi
+artifacts/*/*.initrd
+artifacts/*/*.vmlinuz
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS metadata
+.DS_Store
+Thumbs.db

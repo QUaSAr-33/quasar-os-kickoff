@@ -1,0 +1,63 @@
+```mermaid
+flowchart TD
+    subgraph UI["Desktop & Presentation Layer"]
+        DE["KDE Plasma 6 (Wayland)"]
+        HUB["Robotics Hub (quasar-hub: Qt6/QML + Rust)"]
+        DIFF["Interactive Diff Viewer & Approval Gate"]
+    end
+
+    subgraph CORE["QUASAR Core Platform Services"]
+        HW["quasard-hardware (Discovery & Auth)"]
+        DIAG["quasard-diagnostics (Observability Engine)"]
+        DB[(Diagnostics Store: SQLite WAL)]
+    end
+
+    subgraph AI_SEC["4-Part AI Security Subsystem"]
+        GW["quasard-ai-gateway (Network: Cloud/Local)"]
+        POL["quasard-ai-policy (Authorization & Audit)"]
+        SB["AI Execution Sandbox (bwrap: NO NETWORK)"]
+        AB["Host Action Broker (Trusted Diff Applier)"]
+    end
+
+    subgraph ENCLAVES["Hermetic Project Isolation"]
+        PODMAN["Rootless Podman Enclave"]
+        MOUNT["Explicit Mounts: /workspace & /cache"]
+        LOCK["Dependency Lockfile (quasar-lock.yaml)"]
+    end
+
+    subgraph LINUX["Linux OS & Hardware Foundation"]
+        KERNEL["Linux 6.x LTS Kernel"]
+        UDEV["udev / Netlink"]
+        SYSTEMD["systemd-journald"]
+        BTRFS["Btrfs Subvolumes (@, @home, @projects)"]
+        DATA_PLANE["Direct Data Plane (V4L2 / SocketCAN / IIO / Serial)"]
+    end
+
+    subgraph SAFETY["Independent Hardware Safety Boundaries"]
+        ESTOP["Hardwired Physical E-Stop"]
+        RELAY["Certified Hardware Safety Relays"]
+        WDOG["Controller Hardware Watchdogs"]
+        KEY["Physical Actuator Key Switch"]
+    end
+
+    UDEV -->|netlink| HW
+    KERNEL -->|dmesg| SYSTEMD
+    SYSTEMD -->|sd-journal C API| DIAG
+    DIAG -->|Events| DB
+
+    HW -->|D-Bus: org.quasar.Hardware| HUB
+    HW -->|Dynamic ACLs & Leased Nodes| PODMAN
+
+    GW -->|Proposed Action| POL
+    POL -->|No Network Exec| SB
+    POL -.->|ACTUATION COMMANDS BLOCKED| SAFETY
+    SB -->|Staged Diff| DIFF
+    DIFF -->|User Approved Click| AB
+    AB -->|Apply Patch to Disk| MOUNT
+
+    PODMAN --> MOUNT
+    PODMAN --> LOCK
+    DATA_PLANE --> PODMAN
+
+    BTRFS -->|Snapshot Recovery| KERNEL
+```

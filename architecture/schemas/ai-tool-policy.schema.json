@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/ai-tool-policy.json",
+  "title": "AIToolPolicy",
+  "description": "Definition of permission gates, network policies, and execution boundaries for AI tools.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool_id",
+    "name",
+    "permission_class",
+    "execution_mode",
+    "approval_gate",
+    "network_policy"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.1.0" },
+    "tool_id": { "type": "string", "pattern": "^[a-z0-9_.-]+$" },
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "permission_class": {
+      "type": "string",
+      "enum": [
+        "observe",
+        "workspace_write",
+        "sandbox_execute",
+        "dependency_request",
+        "system_change",
+        "device_programming",
+        "physical_actuation",
+        "destructive"
+      ]
+    },
+    "execution_mode": {
+      "type": "string",
+      "enum": [
+        "gateway_cloud_only",
+        "in_process_readonly",
+        "bwrap_sandbox_isolated",
+        "host_action_broker_gated",
+        "forbidden"
+      ]
+    },
+    "approval_gate": {
+      "type": "string",
+      "enum": [
+        "autonomous_allowed",
+        "interactive_diff_approval",
+        "staged_download_approval",
+        "explicit_root_polkit",
+        "prohibited_always"
+      ]
+    },
+    "network_policy": {
+      "type": "string",
+      "enum": ["disabled_mandatory", "isolated_download_worker_only", "gateway_upstream_only"]
+    },
+    "sandbox_limits": {
+      "type": "object",
+      "properties": {
+        "max_cpu_cores": { "type": "number", "default": 2.0 },
+        "max_ram_bytes": { "type": "integer", "default": 2147483648 },
+        "timeout_seconds": { "type": "integer", "default": 120 },
+        "network_enabled": { "type": "boolean", "const": false },
+        "readonly_paths": { "type": "array", "items": { "type": "string" } },
+        "writable_scratch_path": { "type": "string", "default": "/tmp" }
+      }
+    }
+  }
+}

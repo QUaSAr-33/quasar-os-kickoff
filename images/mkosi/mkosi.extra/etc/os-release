@@ -1,0 +1,7 @@
+NAME="QUASAR OS"
+VERSION="0.1.1.1 (Phase 1.1.1 Hardened Foundation)"
+ID=quasar
+ID_LIKE=ubuntu
+VERSION_ID="0.1.1.1"
+PRETTY_NAME="QUASAR OS 0.1.1.1 (x86_64 Hardened)"
+UBUNTU_CODENAME=resolute

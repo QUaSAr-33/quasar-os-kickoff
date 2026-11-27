@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/diagnostic-event.json",
+  "title": "DiagnosticEvent",
+  "description": "Structured, OpenTelemetry-aligned diagnostic event recorded by quasard-diagnostics.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "event_id",
+    "timestamp_utc",
+    "timestamp_monotonic_ns",
+    "subsystem",
+    "severity",
+    "message",
+    "source"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "event_id": { "type": "string", "description": "UUIDv7 time-sortable event ID" },
+    "timestamp_utc": { "type": "string", "format": "date-time" },
+    "timestamp_monotonic_ns": { "type": "integer" },
+    "subsystem": {
+      "type": "string",
+      "enum": ["KERNEL", "HARDWARE", "SYSTEMD_SERVICE", "MIDDLEWARE", "APPLICATION", "SECURITY_POLICY"]
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"]
+    },
+    "source": {
+      "type": "object",
+      "required": ["component"],
+      "properties": {
+        "component": { "type": "string", "description": "e.g. quasard-hardware, sd-journal, motor_controller_node" },
+        "pid": { "type": ["integer", "null"] },
+        "file": { "type": ["string", "null"] },
+        "line": { "type": ["integer", "null"] }
+      }
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": ["string", "null"] },
+        "device_urn": { "type": ["string", "null"] },
+        "session_id": { "type": ["string", "null"] },
+        "incident_id": { "type": ["string", "null"] }
+      }
+    },
+    "message": { "type": "string" },
+    "attributes": {
+      "type": "object",
+      "description": "Arbitrary key-value metadata",
+      "additionalProperties": true
+    }
+  }
+}

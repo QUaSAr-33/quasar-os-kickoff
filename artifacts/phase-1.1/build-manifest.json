@@ -1,0 +1,29 @@
+{
+  "product": "QUASAR OS",
+  "version": "0.1.1",
+  "milestone": "Phase 1.1 Minimal Bootable Foundation",
+  "distribution": "Ubuntu 26.04 LTS (Resolute)",
+  "architecture": "x86-64",
+  "build_timestamp": "2026-11-27T11:28:49Z",
+  "source_revision": "phase-1.1-initial",
+  "builder_environment": {
+    "isolation": "container",
+    "engine": "Docker Engine (Community)",
+    "builder_image": "quasar-builder:phase-1.1",
+    "mkosi_version": "20.2",
+    "qemu_version": "8.2.2"
+  },
+  "package_source": {
+    "mirror": "http://archive.ubuntu.com/ubuntu/",
+    "suite": "resolute",
+    "components": ["main", "universe"],
+    "bootloader": "systemd-boot",
+    "kernel": "linux-image-generic (7.0.x)"
+  },
+  "artifact": {
+    "filename": "quasar-os-0.1.1-x86_64.qcow2",
+    "format": "qcow2",
+    "size_bytes": 1896873984,
+    "sha256": "02fcb92ef8824248a4b8a79a03ba7fb2b66e6dad5b85b12e27a27b31f7feb763"
+  }
+}

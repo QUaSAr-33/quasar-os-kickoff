@@ -1,0 +1,33 @@
+#!/bin/sh
+set -e
+
+# Setup EFI fallback bootloader for UEFI
+mkdir -p /boot/EFI/BOOT /boot/EFI/systemd /boot/loader /boot/loader/entries
+if [ -f /usr/lib/systemd/boot/efi/systemd-bootx64.efi ]; then
+    cp /usr/lib/systemd/boot/efi/systemd-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI
+    cp /usr/lib/systemd/boot/efi/systemd-bootx64.efi /boot/EFI/systemd/systemd-bootx64.efi
+fi
+
+cat << 'EOF' > /boot/loader/loader.conf
+timeout 2
+console-mode max
+default quasar-*
+EOF
+
+# Setup authenticated non-root user 'quasar' (UID 1000)
+if ! id quasar >/dev/null 2>&1; then
+    useradd -m -u 1000 -s /bin/bash quasar
+    echo "quasar:quasar" | chpasswd
+fi
+
+# Ensure sudo group exists and user quasar is in sudo group
+groupadd -f sudo
+groupadd -f adm
+groupadd -f dialout
+groupadd -f video
+groupadd -f plugdev
+
+usermod -aG sudo,adm,dialout,video,plugdev quasar
+
+# Set root password to match test password
+echo "root:quasar" | chpasswd

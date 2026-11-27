@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/device-lifecycle-event.json",
+  "title": "DeviceLifecycleEvent",
+  "description": "Event emitted by quasard-hardware over D-Bus upon device state transitions.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "event_id",
+    "event_type",
+    "timestamp_utc",
+    "device_urn",
+    "descriptor"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "event_id": { "type": "string", "description": "UUIDv7 time-sortable event ID" },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "device_discovered",
+        "device_connected",
+        "device_disconnected",
+        "device_claimed",
+        "device_released",
+        "device_error",
+        "firmware_flashing_started",
+        "firmware_flashing_completed",
+        "firmware_flashing_failed"
+      ]
+    },
+    "timestamp_utc": { "type": "string", "format": "date-time" },
+    "timestamp_monotonic_ns": { "type": "integer" },
+    "device_urn": { "type": "string" },
+    "actor": {
+      "type": "object",
+      "properties": {
+        "initiator": { "type": "string", "enum": ["kernel_udev", "user_action", "project_manager", "ai_copilot"] },
+        "user_id": { "type": "integer" },
+        "process_id": { "type": "integer" },
+        "project_id": { "type": ["string", "null"] }
+      }
+    },
+    "descriptor": {
+      "$ref": "device-descriptor.schema.json"
+    },
+    "error_details": {
+      "type": "object",
+      "properties": {
+        "error_code": { "type": "string" },
+        "error_message": { "type": "string" }
+      }
+    }
+  }
+}

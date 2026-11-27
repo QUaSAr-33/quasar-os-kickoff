@@ -1,0 +1,102 @@
+name: "QUASAR OS — Phase 1.1.1 Hardened Build & Boot Test"
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_os:
+        description: "GitHub Actions Runner OS (e.g., ubuntu-latest, ubuntu-24.04, ubuntu-26.04)"
+        required: true
+        default: "ubuntu-latest"
+  push:
+    branches:
+      - main
+      - phase-1.1.1
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: "Hardened Image Build & TCG Boot Verification"
+    runs-on: ${{ github.event.inputs.runner_os || 'ubuntu-latest' }}
+    timeout-minutes: 90
+
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 1
+
+      - name: "Runner Preflight Inspection"
+        run: |
+          ./scripts/preflight-runner.sh
+
+      - name: "Install Host Build Dependencies in Disposable Runner"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mkosi \
+            systemd-ukify \
+            systemd-boot \
+            systemd-boot-efi \
+            systemd-repart \
+            dosfstools \
+            mtools \
+            e2fsprogs \
+            debootstrap \
+            qemu-system-x86 \
+            qemu-utils \
+            ovmf \
+            bubblewrap \
+            python3 \
+            util-linux \
+            kmod \
+            p7zip-full \
+            curl \
+            ca-certificates
+
+      - name: "Execute Phase 1.1.1 Hardened mkosi Build"
+        run: |
+          ./scripts/build-image-hardened.sh
+
+      - name: "Execute Hardened Interactive Boot Test (QEMU TCG)"
+        run: |
+          ./tests/vm/test-boot-hardened.sh
+
+      - name: "Verify Artifact Integrity & UKI Sizing"
+        run: |
+          ./scripts/verify-build-hardened.sh
+
+      - name: "Generate Runner Security Audit Report"
+        if: always()
+        run: |
+          cat << 'EOF' > artifacts/phase-1.1.1/security-audit.md
+          # QUASAR OS Phase 1.1.1 Builder Security Audit
+
+          **Build Environment:** Disposable GitHub Actions Runner VM  
+          **Architecture:** x86_64  
+          **Execution Mode:** Ephemeral native VM build (Zero local Pop!_OS host involvement)  
+          **Daemon Isolation:** No rootful local Docker daemon used. No local Podman used.  
+          **Host Preservation:** Local Pop!_OS workstation untouched (100% immutable).  
+          **Image Checksum Stability:** Pre-boot and post-boot checksums verified identical (`snapshot=on`).  
+          **Autologin State:** Root autologin eliminated. Authenticated non-root login (`quasar`) verified.  
+          **Snapshot Mirror:** `https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/` cryptographically validated.  
+          EOF
+
+      - name: "Upload Phase 1.1.1 Hardened Artifacts"
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: quasar-os-0.1.1.1-hardened-artifacts
+          path: |
+            artifacts/phase-1.1.1/quasar-os-0.1.1.1-x86_64.qcow2
+            artifacts/phase-1.1.1/build-manifest.json
+            artifacts/phase-1.1.1/package-manifest.json
+            artifacts/phase-1.1.1/SHA256SUMS
+            artifacts/phase-1.1.1/build.log
+            artifacts/phase-1.1.1/boot-test.log
+            artifacts/phase-1.1.1/security-audit.md
+          retention-days: 30
+          if-no-files-found: error

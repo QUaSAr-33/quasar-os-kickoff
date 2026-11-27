@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/experiment-metadata.json",
+  "title": "ExperimentMetadata",
+  "description": "Metadata descriptor for recorded robotics experiments, rosbags, MCAP logs, and calibration runs.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "experiment_id",
+    "name",
+    "started_at",
+    "ended_at",
+    "project_id",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "experiment_id": { "type": "string", "description": "UUIDv7 identifier" },
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "project_id": { "type": "string" },
+    "git_commit": { "type": ["string", "null"] },
+    "started_at": { "type": "string", "format": "date-time" },
+    "ended_at": { "type": "string", "format": "date-time" },
+    "duration_seconds": { "type": "number" },
+    "environment_type": { "type": "string", "enum": ["physical_hardware", "simulated", "hybrid_hil"] },
+    "hardware_used": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["device_urn"],
+        "properties": {
+          "device_urn": { "type": "string" },
+          "role": { "type": "string" }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "format", "size_bytes", "checksum_sha256"],
+        "properties": {
+          "path": { "type": "string" },
+          "format": { "type": "string", "enum": ["mcap", "rosbag2", "parquet", "mp4", "csv", "json"] },
+          "size_bytes": { "type": "integer" },
+          "checksum_sha256": { "type": "string" },
+          "channels": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "notes": { "type": "string" }
+  }
+}

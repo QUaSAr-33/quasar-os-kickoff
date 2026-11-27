@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/project-manifest.json",
+  "title": "ProjectManifest",
+  "description": "Declarative project definition file (quasar-project.yaml) specifying hermetic rootless Podman enclaves, explicit mounts, pinned digests, and hardware leases.",
+  "type": "object",
+  "required": ["schema_version", "project", "isolation", "filesystem_mounts"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.1.0" },
+    "project": {
+      "type": "object",
+      "required": ["id", "name", "version", "domain"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "domain": {
+          "type": "string",
+          "enum": ["embedded_firmware", "controls", "computer_vision", "simulation", "robotics_middleware", "multidisciplinary"]
+        }
+      }
+    },
+    "isolation": {
+      "type": "object",
+      "required": ["engine", "image", "image_digest"],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["rootless_podman", "distrobox_convenience", "native_hermetic"]
+        },
+        "image": { "type": "string" },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-fA-F]{64}$",
+          "description": "Exact immutable OCI image digest"
+        },
+        "gpu_required": { "type": "boolean", "default": false }
+      }
+    },
+    "filesystem_mounts": {
+      "type": "object",
+      "required": ["workspace", "cache", "host_home_mounted"],
+      "properties": {
+        "workspace": {
+          "type": "object",
+          "required": ["host_path", "container_path", "mode"],
+          "properties": {
+            "host_path": { "type": "string" },
+            "container_path": { "type": "string", "const": "/workspace" },
+            "mode": { "type": "string", "enum": ["rw", "ro"] }
+          }
+        },
+        "cache": {
+          "type": "object",
+          "required": ["host_path", "container_path", "mode"],
+          "properties": {
+            "host_path": { "type": "string" },
+            "container_path": { "type": "string", "const": "/cache" },
+            "mode": { "type": "string", "enum": ["rw"] }
+          }
+        },
+        "host_home_mounted": {
+          "type": "boolean",
+          "const": false,
+          "description": "Host home directory must NOT be mounted wholesale into project enclaves"
+        }
+      }
+    },
+    "device_leases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["alias", "device_match", "permissions", "container_path"],
+        "properties": {
+          "alias": { "type": "string" },
+          "device_match": {
+            "type": "object",
+            "properties": {
+              "vendor_id": { "type": "string" },
+              "product_id": { "type": "string" },
+              "serial_number": { "type": "string" },
+              "bus_topology": { "type": "string" }
+            }
+          },
+          "permissions": { "type": "string", "enum": ["read_only", "read_write"] },
+          "container_path": { "type": "string" }
+        }
+      }
+    },
+    "lockfile": {
+      "type": "string",
+      "default": "quasar-lock.yaml"
+    }
+  }
+}

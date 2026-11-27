@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.quasar-os.org/v1/ai-audit-record.json",
+  "title": "AIAuditRecord",
+  "description": "Cryptographically verifiable record of AI actions, tool calls, and human approvals.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "audit_id",
+    "timestamp_utc",
+    "model_metadata",
+    "tool_called",
+    "arguments",
+    "approval",
+    "outcome"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "audit_id": { "type": "string", "description": "UUIDv7 identifier" },
+    "timestamp_utc": { "type": "string", "format": "date-time" },
+    "session_id": { "type": "string" },
+    "project_id": { "type": ["string", "null"] },
+    "model_metadata": {
+      "type": "object",
+      "required": ["provider", "model_name"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["local_ollama", "local_llamacpp", "gemini", "anthropic", "openai", "custom"] },
+        "model_name": { "type": "string" },
+        "context_token_count": { "type": "integer" }
+      }
+    },
+    "tool_called": {
+      "type": "object",
+      "required": ["tool_id", "permission_class"],
+      "properties": {
+        "tool_id": { "type": "string" },
+        "permission_class": { "type": "string" }
+      }
+    },
+    "arguments": {
+      "type": "object",
+      "description": "Exact arguments supplied to the tool"
+    },
+    "diff_preview": {
+      "type": ["string", "null"],
+      "description": "Unified diff if file write or modification was requested"
+    },
+    "approval": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["auto_approved", "approved_by_user", "rejected_by_user", "policy_blocked"] },
+        "approver": { "type": ["string", "null"] },
+        "timestamp": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "required": ["status", "exit_code"],
+      "properties": {
+        "status": { "type": "string", "enum": ["success", "failure", "timeout", "blocked"] },
+        "exit_code": { "type": "integer" },
+        "stdout_summary": { "type": ["string", "null"] },
+        "stderr_summary": { "type": ["string", "null"] },
+        "duration_ms": { "type": "integer" }
+      }
+    }
+  }
+}
