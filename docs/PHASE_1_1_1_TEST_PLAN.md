@@ -112,7 +112,7 @@ Upon detecting `quasar-vm login:` at milestone `M-09`, the automated harness exe
 1. **Authentication:**
    - Harness sends username: `quasar\n`
    - Harness awaits prompt: `Password:`
-   - Harness sends password: `quasar\n`
+   - Harness sends ephemeral test credential generated at CI runtime (via SMBIOS credential)
    - Harness awaits non-root shell prompt: `quasar@quasar-vm:~$ `
 2. **Command Probe 1 — Non-Root Identity:**
    - Harness sends: `id -u\n`

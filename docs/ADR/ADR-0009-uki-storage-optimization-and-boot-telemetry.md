@@ -65,9 +65,10 @@ At ~60 MiB per UKI, a 512 MiB ESP comfortably accommodates:
 ### 4.3 Serial Telemetry & Authentication Architecture
 We adopt **Option B**:
 - Production images retain default console configurations; `systemd-mute-console` remains operational for production TUI/display integrity.
-- Root autologin is permanently removed from the base image. A standard authenticated non-root user (`quasar`) is provisioned.
+- Root autologin and static default credentials are permanently eliminated from the base image. Both root and user `quasar` accounts remain strictly locked on disk in the published candidate image.
+- Ephemeral test-only authentication is provisioned transiently in runtime memory via SMBIOS type 11 (systemd credentials) during automated CI testing.
 - Test-specific telemetry parameters (`console=tty0 console=ttyS0,115200 systemd.show_status=1 systemd.journald.forward_to_console=1`) are injected dynamically via QEMU during automated test execution.
-- Automated tests verify `multi-user.target`, `serial-getty@ttyS0`, authenticated login as `quasar`, and in-guest command probes.
+- Automated tests verify `multi-user.target`, `serial-getty@ttyS0`, authenticated non-root login as `quasar`, and in-guest command probes.
 
 
 ---

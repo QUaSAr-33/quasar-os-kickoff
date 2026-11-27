@@ -14,13 +14,13 @@ console-mode max
 default quasar-*
 EOF
 
-# Setup authenticated non-root user 'quasar' (UID 1000)
+# Setup non-root user 'quasar' (UID 1000) with account locked (no default password)
 if ! id quasar >/dev/null 2>&1; then
     useradd -m -u 1000 -s /bin/bash quasar
-    echo "quasar:quasar" | chpasswd
+    passwd -l quasar
 fi
 
-# Ensure sudo group exists and user quasar is in sudo group
+# Ensure standard groups exist and add user quasar
 groupadd -f sudo
 groupadd -f adm
 groupadd -f dialout
@@ -29,5 +29,5 @@ groupadd -f plugdev
 
 usermod -aG sudo,adm,dialout,video,plugdev quasar
 
-# Set root password to match test password
-echo "root:quasar" | chpasswd
+# Lock root account permanently (no usable root password)
+passwd -l root

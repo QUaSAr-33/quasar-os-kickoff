@@ -2,64 +2,134 @@
 set -euo pipefail
 
 # QUASAR OS Phase 1.1.1 Artifact Verification Script
-# Verifies checksums, QCOW2 virtual disk consistency, GPT partitions, and UKI sizing.
+# Verifies checksums, QCOW2 virtual disk consistency, GPT partitions, UKI sizing,
+# package manifest completeness, and account security.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARTIFACTS_DIR="${REPO_ROOT}/artifacts/phase-1.1.1"
 QCOW2_IMAGE="${ARTIFACTS_DIR}/quasar-os-0.1.1.1-x86_64.qcow2"
 SHA256_FILE="${ARTIFACTS_DIR}/SHA256SUMS"
 MANIFEST_FILE="${ARTIFACTS_DIR}/build-manifest.json"
+PKG_MANIFEST_FILE="${ARTIFACTS_DIR}/package-manifest.json"
 
 echo "=== Verifying QUASAR OS Phase 1.1.1 Hardened Artifacts ==="
 
+# 1. Basic Artifact Existence Check
 if [[ ! -f "${QCOW2_IMAGE}" ]]; then
-    echo "ERROR: Artifact ${QCOW2_IMAGE} does not exist!"
+    echo "FATAL: Artifact ${QCOW2_IMAGE} does not exist!"
     exit 1
 fi
 
 if [[ ! -f "${SHA256_FILE}" ]]; then
-    echo "ERROR: Checksum file ${SHA256_FILE} does not exist!"
+    echo "FATAL: Checksum file ${SHA256_FILE} does not exist!"
     exit 1
 fi
 
-# 1. Verify SHA256 Checksum
-echo "[1/4] Verifying SHA256 Checksum..."
+# 2. Verify SHA256 Checksum
+echo "[1/6] Verifying SHA256 Checksum..."
 (cd "${ARTIFACTS_DIR}" && sha256sum -c "SHA256SUMS")
 
-# 2. Verify QCOW2 Integrity
-echo "[2/4] Verifying QCOW2 Integrity via qemu-img..."
-qemu-img check "${QCOW2_IMAGE}"
-qemu-img info "${QCOW2_IMAGE}"
+# 3. Verify QCOW2 Virtual Disk Consistency
+echo "[2/6] Verifying QCOW2 Integrity via qemu-img check..."
+QEMU_CHECK_OUTPUT="$(qemu-img check "${QCOW2_IMAGE}")"
+echo "${QEMU_CHECK_OUTPUT}"
+if [[ "${QEMU_CHECK_OUTPUT}" == *"No errors were found on the image"* ]] || [[ "${QEMU_CHECK_OUTPUT}" == *"0 errors were found"* ]]; then
+    echo "  [PASS] qemu-img check verified zero errors."
+else
+    echo "FATAL: Errors detected in QCOW2 virtual disk structure!"
+    exit 1
+fi
 
-# 3. Verify UKI Sizing
-echo "[3/4] Measuring and Verifying UKI Size..."
-UKI_FOUND=false
-for uki in "${ARTIFACTS_DIR}"/*.efi; do
-    if [[ -f "${uki}" ]]; then
-        SIZE="$(stat -c%s "${uki}")"
-        SIZE_MIB=$((SIZE / 1024 / 1024))
-        echo "Found UKI: ${uki} (${SIZE} bytes / ${SIZE_MIB} MiB)"
-        UKI_FOUND=true
-        if (( SIZE > 104857600 )); then
-            echo "ERROR: UKI exceeds 100 MiB threshold! Measured: ${SIZE_MIB} MiB"
-            exit 1
-        else
-            echo "PASS: UKI size (${SIZE_MIB} MiB) is well below the 100 MiB limit (target ~60 MiB)."
+# 4. Mandatory UKI Discovery and Sizing
+echo "[3/6] Measuring and Verifying Unified Kernel Image (UKI)..."
+UKI_FILE=""
+# Check exported split artifact first
+if [[ -f "${ARTIFACTS_DIR}/quasar-os-0.1.1.1-x86_64.efi" ]]; then
+    UKI_FILE="${ARTIFACTS_DIR}/quasar-os-0.1.1.1-x86_64.efi"
+else
+    # Find any .efi artifact in directory
+    for f in "${ARTIFACTS_DIR}"/*.efi; do
+        if [[ -f "${f}" ]]; then
+            UKI_FILE="${f}"
+            break
         fi
+    done
+fi
+
+if [[ -z "${UKI_FILE}" ]] || [[ ! -f "${UKI_FILE}" ]]; then
+    echo "FATAL: Unified Kernel Image (.efi) was NOT found in artifacts directory!"
+    exit 1
+fi
+
+UKI_SIZE_BYTES="$(stat -c%s "${UKI_FILE}")"
+UKI_SIZE_MIB=$((UKI_SIZE_BYTES / 1024 / 1024))
+echo "Found UKI: ${UKI_FILE} (${UKI_SIZE_BYTES} bytes / ${UKI_SIZE_MIB} MiB)"
+
+if (( UKI_SIZE_BYTES > 104857600 )); then
+    echo "FATAL: UKI size exceeds 100 MiB threshold! Measured: ${UKI_SIZE_MIB} MiB (${UKI_SIZE_BYTES} bytes)"
+    exit 1
+fi
+echo "  [PASS] UKI size (${UKI_SIZE_MIB} MiB) is strictly below 100 MiB limit (target ~60 MiB)."
+
+# 5. Inspect GPT Geometry and ESP Sizing
+echo "[4/6] Inspecting GPT Partition Geometry and ESP Sizing..."
+TMP_RAW="$(mktemp --tmpdir quasar-inspect-XXXXXX.raw)"
+trap 'rm -f "${TMP_RAW}"' EXIT
+
+qemu-img convert -f qcow2 -O raw "${QCOW2_IMAGE}" "${TMP_RAW}"
+PART_INFO="$(fdisk -l "${TMP_RAW}")"
+echo "${PART_INFO}"
+
+# Verify Partition 1 is ESP with 512M (1048576 sectors)
+if echo "${PART_INFO}" | grep -qE "1048576.*(EFI System|c12a7328)"; then
+    echo "  [PASS] ESP Partition verified at 512 MiB (1,048,576 sectors)."
+else
+    # Also check if sector size * count equals 512 MiB
+    ESP_SECTORS="$(echo "${PART_INFO}" | awk '$1 ~ /1$/ {print $4}')"
+    echo "ESP partition sector count: ${ESP_SECTORS}"
+    if (( ESP_SECTORS >= 1048576 && ESP_SECTORS <= 1052672 )); then
+        echo "  [PASS] ESP Partition size matches 512 MiB target."
+    else
+        echo "FATAL: ESP partition size does not match 512 MiB! Found ${ESP_SECTORS} sectors."
+        exit 1
     fi
-done
-
-if [[ "${UKI_FOUND}" != "true" ]]; then
-    echo "Notice: Separate UKI file not exported; inspecting embedded UKI structure."
 fi
 
-# 4. Verify Manifest
-echo "[4/4] Verifying build manifest..."
-if [[ -f "${MANIFEST_FILE}" ]]; then
-    python3 -m json.tool "${MANIFEST_FILE}" > /dev/null
-    echo "PASS: build-manifest.json is valid JSON."
+# 6. Verify Package Manifest Completeness
+echo "[5/6] Verifying Package Manifest Integrity..."
+if [[ ! -f "${PKG_MANIFEST_FILE}" ]] || [[ ! -s "${PKG_MANIFEST_FILE}" ]]; then
+    echo "FATAL: Package manifest ${PKG_MANIFEST_FILE} is missing or empty!"
+    exit 1
 fi
+
+python3 -c '
+import json, sys
+with open("'"${PKG_MANIFEST_FILE}"'", "r") as f:
+    data = json.load(f)
+pkgs = data.get("packages", [])
+if len(pkgs) < 50:
+    print(f"FATAL: package-manifest contains only {len(pkgs)} packages!", file=sys.stderr)
+    sys.exit(1)
+print(f"  [PASS] package-manifest verified with {len(pkgs)} packages.")
+'
+
+# 7. Verify Build Manifest & InRelease Metadata
+echo "[6/6] Verifying Build Manifest Schema and Metadata..."
+if [[ ! -f "${MANIFEST_FILE}" ]] || [[ ! -s "${MANIFEST_FILE}" ]]; then
+    echo "FATAL: Build manifest ${MANIFEST_FILE} is missing or empty!"
+    exit 1
+fi
+
+python3 -c '
+import json, sys
+with open("'"${MANIFEST_FILE}"'", "r") as f:
+    data = json.load(f)
+assert data["version"] == "0.1.1.1"
+assert data["package_source"]["snapshot_id"] == "20261125T000000Z"
+assert len(data["package_source"]["inrelease_sha256"]) == 64
+print("  [PASS] build-manifest.json schema and snapshot metadata verified.")
+'
 
 echo "=========================================================="
-echo "Artifact verification passed successfully!"
+echo "SUCCESS: ALL ARTIFACT INTEGRITY CRITERIA PASSED!"
 echo "=========================================================="

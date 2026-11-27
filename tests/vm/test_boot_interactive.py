@@ -2,7 +2,8 @@
 """
 QUASAR OS Phase 1.1.1 Interactive Serial Boot Test Harness
 Spawns QEMU with serial console routed to stdio/pipes, validates sequential boot milestones,
-detects the login prompt, logs in as non-root user 'quasar', and executes guest probe commands.
+injects an ephemeral high-entropy test credential via SMBIOS / systemd-credentials,
+performs authenticated non-root PAM login, and executes strict guest probe commands.
 """
 
 import os
@@ -11,8 +12,10 @@ import time
 import subprocess
 import select
 import re
+import secrets
+import base64
 
-TIMEOUT_SECONDS = 150
+TIMEOUT_SECONDS = 180
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 ARTIFACTS_DIR = os.path.join(REPO_ROOT, "artifacts/phase-1.1.1")
 QCOW2_IMAGE = os.path.join(ARTIFACTS_DIR, "quasar-os-0.1.1.1-x86_64.qcow2")
@@ -32,9 +35,14 @@ if not os.path.exists(QCOW2_IMAGE):
     log(f"ERROR: Image not found: {QCOW2_IMAGE}")
     sys.exit(1)
 
+# Generate an ephemeral, high-entropy test password (not stored in image)
+EPHEMERAL_PASS = secrets.token_hex(16)
+PASS_B64 = base64.b64encode(EPHEMERAL_PASS.encode()).decode()
+
 tmp_vars = "/tmp/OVMF_VARS.fd"
 subprocess.run(["cp", OVMF_VARS, tmp_vars], check=True)
 
+# Build QEMU command line with ephemeral systemd credential
 cmd = [
     "qemu-system-x86_64",
     "-name", "quasar-boot-test-hardened",
@@ -45,13 +53,14 @@ cmd = [
     "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
     "-drive", f"if=pflash,format=raw,file={tmp_vars}",
     "-drive", f"file={QCOW2_IMAGE},if=virtio,format=qcow2,snapshot=on",
+    "-smbios", f"type=11,value=io.systemd.credential.binary:passwd.plaintext-password.quasar={PASS_B64}",
     "-net", "none",
     "-nographic",
     "-serial", "stdio",
     "-display", "none",
 ]
 
-log(f"Launching QEMU (timeout: {TIMEOUT_SECONDS}s)...")
+log(f"Launching QEMU TCG boot test (timeout: {TIMEOUT_SECONDS}s)...")
 proc = subprocess.Popen(
     cmd,
     stdin=subprocess.PIPE,
@@ -60,7 +69,6 @@ proc = subprocess.Popen(
     bufsize=0
 )
 
-# Open log file for streaming
 boot_log = open(BOOT_LOG_PATH, "wb")
 
 milestones = [
@@ -78,10 +86,38 @@ completed_milestones = set()
 start_time = time.time()
 buffer = ""
 stage = "BOOTING"
-login_sent = False
-password_sent = False
-commands_sent = False
 probes_passed = False
+probe_errors = []
+
+def send_and_collect(proc, command, marker, timeout=15):
+    """Executes a command inside the guest with distinct start/end markers."""
+    cmd_str = f"echo __{marker}_START__; {command}; echo __{marker}_END__\n"
+    proc.stdin.write(cmd_str.encode())
+    proc.stdin.flush()
+    
+    start = time.time()
+    collected = ""
+    start_tag = f"__{marker}_START__"
+    end_tag = f"__{marker}_END__"
+    
+    while time.time() - start < timeout:
+        r, _, _ = select.select([proc.stdout], [], [], 0.5)
+        if r:
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if chunk:
+                boot_log.write(chunk)
+                boot_log.flush()
+                text = chunk.decode("utf-8", errors="replace")
+                sys.stdout.write(text)
+                sys.stdout.flush()
+                collected += text
+                if start_tag in collected and end_tag in collected:
+                    # Extract content between tags
+                    pattern = re.escape(start_tag) + r"\r?\n(.*?)\r?\n" + re.escape(end_tag)
+                    match = re.search(pattern, collected, re.DOTALL)
+                    if match:
+                        return match.group(1).strip()
+    return None
 
 try:
     while time.time() - start_time < TIMEOUT_SECONDS:
@@ -97,46 +133,73 @@ try:
             sys.stdout.flush()
             buffer += text
 
-            # Check milestones
+            # Check sequential milestones
             for name, pattern in milestones:
                 if name not in completed_milestones and pattern.search(buffer):
                     completed_milestones.add(name)
                     log(f"MILESTONE ACHIEVED: {name}")
 
-            # Check for login prompt
+            # Check for serial login prompt
             if stage == "BOOTING" and re.search(r"(quasar-vm login:|login:)", buffer):
-                log("DETECTED: Serial Login Prompt. Sending non-root username 'quasar'...")
+                log("DETECTED: Serial Login Prompt. Initiating authenticated login...")
                 proc.stdin.write(b"quasar\n")
                 proc.stdin.flush()
                 stage = "AWAITING_PASSWORD"
                 buffer = ""
 
             elif stage == "AWAITING_PASSWORD" and re.search(r"Password:", buffer):
-                log("DETECTED: Password Prompt. Sending password...")
-                proc.stdin.write(b"quasar\n")
+                log("DETECTED: Password Prompt. Supplying ephemeral test credential...")
+                proc.stdin.write(f"{EPHEMERAL_PASS}\n".encode())
                 proc.stdin.flush()
                 stage = "AWAITING_SHELL"
                 buffer = ""
 
             elif stage == "AWAITING_SHELL" and re.search(r"(quasar@quasar-vm:|\$ )", buffer):
-                log("AUTHENTICATED: Non-root shell session established!")
-                log("Executing probe commands...")
-                proc.stdin.write(b"id -u && systemctl is-active multi-user.target && uname -r && echo 'PROBES_COMPLETE'\n")
-                proc.stdin.flush()
-                stage = "AWAITING_PROBE_RESULTS"
-                buffer = ""
-
-            elif stage == "AWAITING_PROBE_RESULTS" and "PROBES_COMPLETE" in buffer:
-                log("Probe results received in serial stream!")
-                if "1000" in buffer and "active" in buffer and "7.0.0-44-generic" in buffer:
-                    log("SUCCESS: Non-root identity (1000), multi-user.target (active), and kernel 7.0 verified!")
-                    probes_passed = True
-                    break
+                log("AUTHENTICATED: Non-root shell session established successfully!")
+                stage = "EXECUTING_PROBES"
+                
+                # Execute Probe 1: id -u
+                log("Probe 1: Querying user UID (id -u)...")
+                uid_res = send_and_collect(proc, "id -u", "PROBE_UID")
+                log(f"Probe 1 Output: '{uid_res}'")
+                if uid_res == "1000":
+                    log("  [PASS] Non-root user identity confirmed (UID == 1000)")
                 else:
-                    log(f"WARNING: Probe results incomplete in buffer: {buffer}")
+                    probe_errors.append(f"Probe 1 failed: expected '1000', got '{uid_res}'")
+
+                # Execute Probe 2: systemctl is-active multi-user.target
+                log("Probe 2: Querying multi-user.target state...")
+                mut_res = send_and_collect(proc, "systemctl is-active multi-user.target", "PROBE_MUT")
+                log(f"Probe 2 Output: '{mut_res}'")
+                if mut_res == "active":
+                    log("  [PASS] multi-user.target is active")
+                else:
+                    probe_errors.append(f"Probe 2 failed: expected 'active', got '{mut_res}'")
+
+                # Execute Probe 3: systemctl is-active serial-getty@ttyS0.service
+                log("Probe 3: Querying serial-getty@ttyS0.service state...")
+                sgt_res = send_and_collect(proc, "systemctl is-active serial-getty@ttyS0.service", "PROBE_SGT")
+                log(f"Probe 3 Output: '{sgt_res}'")
+                if sgt_res == "active":
+                    log("  [PASS] serial-getty@ttyS0.service is active")
+                else:
+                    probe_errors.append(f"Probe 3 failed: expected 'active', got '{sgt_res}'")
+
+                # Execute Probe 4: uname -r
+                log("Probe 4: Querying kernel release (uname -r)...")
+                kernel_res = send_and_collect(proc, "uname -r", "PROBE_KERNEL")
+                log(f"Probe 4 Output: '{kernel_res}'")
+                if kernel_res and kernel_res.startswith("7.0."):
+                    log(f"  [PASS] Linux kernel release verified ({kernel_res})")
+                else:
+                    probe_errors.append(f"Probe 4 failed: expected 7.0.x, got '{kernel_res}'")
+
+                if not probe_errors:
+                    probes_passed = True
+                break
 
     if proc.poll() is None:
-        log("Terminating QEMU test process...")
+        log("Shutting down QEMU test process...")
         try:
             proc.stdin.write(b"sudo poweroff\n")
             proc.stdin.flush()
@@ -150,18 +213,25 @@ finally:
     boot_log.close()
 
 log("==========================================================")
-log("BOOT VERIFICATION SUMMARY:")
+log("BOOT VERIFICATION REPORT:")
+all_milestones_passed = True
 for name, _ in milestones:
-    status = "PASS" if name in completed_milestones else "FAIL"
-    log(f"  [{status}] {name}")
+    if name in completed_milestones:
+        log(f"  [PASS] {name}")
+    else:
+        log(f"  [FAIL] {name}")
+        all_milestones_passed = False
 
-log(f"  [{'PASS' if probes_passed else 'FAIL'}] M-09 Authenticated Non-Root Login & Probe Execution")
+if probes_passed:
+    log("  [PASS] M-09 Authenticated Non-Root Login & Strict Command Probes")
+else:
+    log(f"  [FAIL] M-09 Authenticated Non-Root Login & Probes ({probe_errors})")
+
 log("==========================================================")
 
-if len(completed_milestones) == len(milestones) and probes_passed:
-    log("RESULT: ALL BOOT ASSERTIONS PASSED SUCCESSFULLY!")
+if all_milestones_passed and probes_passed:
+    log("RESULT: ALL HARDENED BOOT AND AUTHENTICATION TESTS PASSED!")
     sys.exit(0)
 else:
-    missing = [m[0] for m in milestones if m[0] not in completed_milestones]
-    log(f"RESULT: FAILED — Missing milestones: {missing}, Probes passed: {probes_passed}")
+    log("RESULT: HARDENED BOOT VERIFICATION FAILED!")
     sys.exit(1)

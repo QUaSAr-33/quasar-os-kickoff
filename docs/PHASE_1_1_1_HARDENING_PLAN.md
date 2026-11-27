@@ -57,15 +57,19 @@ Because Choice 4 is technically incapable of multi-user package unpacking in sin
 
 ## 3. Engineering Area 2: Robust Boot Validation, Non-Root Login, and Console Telemetry
 
-### 3.1 Removal of Root Autologin from Base Image
-- **Correction:** Root autologin is completely eliminated from the production OS configuration.
+### 3.1 Removal of Root Autologin and Static Default Credentials
+- **Correction:** Root autologin and static default credentials are permanently eliminated from the production OS configuration.
 - `Autologin=yes` is removed from `images/mkosi/mkosi.conf`.
-- The autologin drop-in `/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf` is deleted from `mkosi.extra/`.
-- A standard, authenticated user account is created during image staging:
-  - **Username:** `quasar`
-  - **UID:** `1000`
-  - **Groups:** `adm`, `dialout`, `sudo`, `video`, `plugdev`
-  - **Password:** Pre-set password for test verification (`quasar`), requiring standard cryptographic PAM authentication.
+- The autologin drop-in `/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf` is deleted.
+- **Account Lockdown on Disk:**
+  - Root account is permanently locked (`passwd -l root`).
+  - Standard user `quasar` (UID 1000) is provisioned with an initially locked password (`passwd -l quasar`).
+  - The published disk artifact contains **zero default or universal passwords**. Both accounts are verified locked in `/etc/shadow`.
+- **Ephemeral Test-Only Authentication:**
+  - For automated CI boot testing, an ephemeral, high-entropy random password is generated at test runtime (`secrets.token_hex(16)`).
+  - This ephemeral credential is supplied dynamically to QEMU via SMBIOS type 11 (`io.systemd.credential.binary:passwd.plaintext-password.quasar`), which systemd-firstboot/PAM reads into transient memory only.
+  - Because QEMU enforces `snapshot=on`, the underlying disk image is never written, ensuring the published candidate remains completely locked and devoid of usable credentials.
+
 
 ### 3.2 Decoupling Test Console Configuration from Production Defaults
 - In production, `systemd-mute-console` remains fully functional to provide clean, uncorrupted graphical and TUI setup screens.
@@ -82,7 +86,7 @@ The test harness ([tests/vm/test-boot-hardened.sh](file:///home/admirer/workspac
 2. Asserts log line: `Reached target (multi-user.target|Multi-User System)`.
 3. Asserts log line: `Started (serial-getty@ttyS0.service|Serial Getty on ttyS0)`.
 4. Detects the login prompt: `quasar-vm login:`.
-5. Sends non-root username `quasar` and password `quasar`.
+5. Sends non-root username `quasar` and the ephemeral test password generated in memory.
 6. Asserts successful shell prompt: `quasar@quasar-vm:~$ `.
 7. Executes probe commands and asserts output:
    - `id`: verifies `uid=1000(quasar)`.

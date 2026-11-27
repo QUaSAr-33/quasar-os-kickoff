@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # QUASAR OS Phase 1.1.1 Runner Preflight Check
-# Validates the host/runner environment before dependencies and build execution.
+# Validates the disposable CI runner environment and execution prerequisites.
 
 echo "=========================================================="
 echo "QUASAR OS — Phase 1.1.1 Runner Preflight Inspection"
@@ -43,12 +43,21 @@ else
     echo "  [PASS] Memory sufficient (${TOTAL_MEM_GB} GiB >= 4 GiB)"
 fi
 
-# 4. User Namespace Support Check
-echo "[-] Checking unprivileged user namespace support..."
-if unshare -U -r id >/dev/null 2>&1; then
-    echo "  [PASS] User namespaces functional (unshare -U -r succeeded)"
+# 4. Privilege & Capabilities Preflight Check
+echo "[-] Checking runner privilege and namespace execution capability..."
+if sudo -n true 2>/dev/null; then
+    echo "  [PASS] Sudo access available without password (required for native mkosi inside disposable VM)"
+    
+    # Check mount and user namespace capabilities with sudo
+    if sudo unshare -m true 2>/dev/null; then
+        echo "  [PASS] Mount namespace creation functional with sudo"
+    else
+        echo "  [FAIL] Mount namespace creation failed even with sudo"
+        PASSED=false
+    fi
 else
-    echo "  [WARN] Unprivileged user namespace creation failed; runner may require standard container sandbox"
+    echo "  [FAIL] Sudo execution unavailable in this runner environment"
+    PASSED=false
 fi
 
 # 5. Snapshot Repository Reachability Check
@@ -64,7 +73,7 @@ fi
 
 echo "=========================================================="
 if [[ "${PASSED}" == "true" ]]; then
-    echo "PREFLIGHT RESULT: SUCCESS — Runner environment is qualified for Phase 1.1.1 build."
+    echo "PREFLIGHT RESULT: SUCCESS — Runner environment qualified for Phase 1.1.1 build."
     exit 0
 else
     echo "PREFLIGHT RESULT: FAILED — Runner environment does not meet prerequisites."
