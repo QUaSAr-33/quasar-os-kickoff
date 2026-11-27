@@ -2,7 +2,7 @@
 """
 QUASAR OS Phase 1.1.1 Interactive Serial Boot Test Harness
 Spawns QEMU with serial console routed to stdio/pipes, validates sequential boot milestones,
-injects an ephemeral high-entropy test credential via SMBIOS / systemd-credentials,
+injects an ephemeral high-entropy test credential via SMBIOS Type 11 external file,
 performs authenticated non-root PAM login, and executes strict guest probe commands.
 """
 
@@ -13,7 +13,7 @@ import subprocess
 import select
 import re
 import secrets
-import base64
+import tempfile
 
 TIMEOUT_SECONDS = 180
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
@@ -37,12 +37,19 @@ if not os.path.exists(QCOW2_IMAGE):
 
 # Generate an ephemeral, high-entropy test password (not stored in image)
 EPHEMERAL_PASS = secrets.token_hex(16)
-PASS_B64 = base64.b64encode(EPHEMERAL_PASS.encode()).decode()
+
+# Create a temporary, permission-restricted credential file for QEMU SMBIOS Type 11
+cred_tmp = tempfile.NamedTemporaryFile(mode="w", prefix="qemu-smbios-cred-", suffix=".txt", delete=False)
+cred_path = cred_tmp.name
+os.chmod(cred_path, 0o600)
+cred_tmp.write(f"io.systemd.credential:passwd.plaintext-password.quasar={EPHEMERAL_PASS}\n")
+cred_tmp.flush()
+cred_tmp.close()
 
 tmp_vars = "/tmp/OVMF_VARS.fd"
 subprocess.run(["cp", OVMF_VARS, tmp_vars], check=True)
 
-# Build QEMU command line with ephemeral systemd credential
+# Build QEMU command line with SMBIOS type=11,path=
 cmd = [
     "qemu-system-x86_64",
     "-name", "quasar-boot-test-hardened",
@@ -53,7 +60,7 @@ cmd = [
     "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
     "-drive", f"if=pflash,format=raw,file={tmp_vars}",
     "-drive", f"file={QCOW2_IMAGE},if=virtio,format=qcow2,snapshot=on",
-    "-smbios", f"type=11,value=io.systemd.credential.binary:passwd.plaintext-password.quasar={PASS_B64}",
+    "-smbios", f"type=11,path={cred_path}",
     "-net", "none",
     "-nographic",
     "-serial", "stdio",
@@ -112,7 +119,6 @@ def send_and_collect(proc, command, marker, timeout=15):
                 sys.stdout.flush()
                 collected += text
                 if start_tag in collected and end_tag in collected:
-                    # Extract content between tags
                     pattern = re.escape(start_tag) + r"\r?\n(.*?)\r?\n" + re.escape(end_tag)
                     match = re.search(pattern, collected, re.DOTALL)
                     if match:
@@ -211,6 +217,15 @@ try:
 
 finally:
     boot_log.close()
+    # Securely overwrite and delete temporary SMBIOS credential file on all execution paths
+    if os.path.exists(cred_path):
+        try:
+            with open(cred_path, "wb") as f:
+                f.write(b"\x00" * 256)
+            os.remove(cred_path)
+            log("Securely destroyed temporary SMBIOS credential file.")
+        except Exception as e:
+            log(f"Warning: Failed to securely wipe credential file: {e}")
 
 log("==========================================================")
 log("BOOT VERIFICATION REPORT:")

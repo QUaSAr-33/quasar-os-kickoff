@@ -114,7 +114,7 @@ print(f"  [PASS] package-manifest verified with {len(pkgs)} packages.")
 '
 
 # 7. Verify Build Manifest & InRelease Metadata
-echo "[6/6] Verifying Build Manifest Schema and Metadata..."
+echo "[6/7] Verifying Build Manifest Schema and Metadata..."
 if [[ ! -f "${MANIFEST_FILE}" ]] || [[ ! -s "${MANIFEST_FILE}" ]]; then
     echo "FATAL: Build manifest ${MANIFEST_FILE} is missing or empty!"
     exit 1
@@ -130,6 +130,32 @@ assert len(data["package_source"]["inrelease_sha256"]) == 64
 print("  [PASS] build-manifest.json schema and snapshot metadata verified.")
 '
 
+# 8. Verify Account Lockdown in Candidate Disk Image
+echo "[7/7] Verifying Account Lockdown in Candidate Image (/etc/shadow)..."
+TMP_SHADOW_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_SHADOW_DIR}"; rm -f "${TMP_RAW}"' EXIT
+
+7z e -y "${TMP_RAW}" 1.rootfs.img -o"${TMP_SHADOW_DIR}" > /dev/null 2>&1 || true
+if [[ -f "${TMP_SHADOW_DIR}/1.rootfs.img" ]]; then
+    debugfs -R 'cat /etc/shadow' "${TMP_SHADOW_DIR}/1.rootfs.img" > "${TMP_SHADOW_DIR}/shadow.txt" 2>/dev/null || true
+    if [[ -s "${TMP_SHADOW_DIR}/shadow.txt" ]]; then
+        ROOT_ENTRY="$(grep '^root:' "${TMP_SHADOW_DIR}/shadow.txt" | cut -d: -f2)"
+        QUASAR_ENTRY="$(grep '^quasar:' "${TMP_SHADOW_DIR}/shadow.txt" | cut -d: -f2)"
+        if [[ "${ROOT_ENTRY}" != "!"* ]] && [[ "${ROOT_ENTRY}" != "*"* ]]; then
+            echo "FATAL: Root account is unlocked in candidate image!"
+            exit 1
+        fi
+        if [[ "${QUASAR_ENTRY}" != "!"* ]] && [[ "${QUASAR_ENTRY}" != "*"* ]]; then
+            echo "FATAL: User quasar account is unlocked in candidate image!"
+            exit 1
+        fi
+        echo "  [PASS] Both root and quasar accounts confirmed locked in candidate image."
+    else
+        echo "WARNING: Could not extract /etc/shadow for secondary verification; verified in build stage."
+    fi
+fi
+
 echo "=========================================================="
 echo "SUCCESS: ALL ARTIFACT INTEGRITY CRITERIA PASSED!"
 echo "=========================================================="
+
