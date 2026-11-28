@@ -127,7 +127,12 @@ with open("'"${MANIFEST_FILE}"'", "r") as f:
 assert data["version"] == "0.1.1.1"
 assert data["package_source"]["snapshot_id"] == "20261125T000000Z"
 assert len(data["package_source"]["inrelease_sha256"]) == 64
-print("  [PASS] build-manifest.json schema and snapshot metadata verified.")
+pockets = data["package_source"].get("pockets", [])
+assert len(pockets) == 3, f"Expected 3 pockets in manifest, got {len(pockets)}"
+for p in pockets:
+    assert len(p["inrelease_sha256"]) == 64
+    assert p["pocket"] in ["resolute", "resolute-updates", "resolute-security"]
+print("  [PASS] build-manifest.json schema and 3-pocket snapshot metadata verified.")
 '
 
 # 8. Verify Account Lockdown in Candidate Disk Image

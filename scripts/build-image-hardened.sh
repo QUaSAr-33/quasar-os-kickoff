@@ -24,9 +24,36 @@ echo "=========================================================="
 # 1. Run mkosi build with sudo inside disposable runner VM with bounded retries for transient network errors
 echo "[1/4] Running native mkosi build inside disposable runner VM..."
 
-# Log resolved mkosi configuration summary and directory paths before building
+# Record mkosi version
+echo "[-] Recording mkosi version..."
+sudo mkosi --version
+
+# Run mkosi summary strictly without error suppression; fail immediately if configuration parsing fails
 echo "[-] Inspecting resolved mkosi configuration and directory paths..."
-sudo mkosi -C "${REPO_ROOT}/images/mkosi" summary 2>&1 || true
+MKOSI_SUMMARY="$(sudo mkosi -C "${REPO_ROOT}/images/mkosi" summary 2>&1)"
+echo "${MKOSI_SUMMARY}"
+
+# Strictly assert that the summary reports Snapshot=20261125T000000Z
+echo "[-] Verifying snapshot configuration in mkosi summary..."
+if ! echo "${MKOSI_SUMMARY}" | grep -qiE "Snapshot[:=]\s*20261125T000000Z"; then
+    echo "FATAL: mkosi summary did not report Snapshot 20261125T000000Z!" >&2
+    echo "Actual summary snapshot line: $(echo "${MKOSI_SUMMARY}" | grep -i 'Snapshot' || echo 'none')" >&2
+    exit 1
+fi
+echo "  [PASS] mkosi summary confirmed Snapshot=20261125T000000Z."
+
+# Strictly assert that repository components are correct (universe, no release pocket names)
+echo "[-] Verifying repository components in mkosi summary..."
+if ! echo "${MKOSI_SUMMARY}" | grep -qiE "Repositories[:=]\s*universe"; then
+    echo "FATAL: mkosi summary did not report correct repository components (expected 'universe')!" >&2
+    echo "Actual summary repositories line: $(echo "${MKOSI_SUMMARY}" | grep -i 'Repositories' || echo 'none')" >&2
+    exit 1
+fi
+if echo "${MKOSI_SUMMARY}" | grep -qiE "(resolute-updates|resolute-security)"; then
+    echo "FATAL: mkosi summary contains invalid release pocket names in Repositories!" >&2
+    exit 1
+fi
+echo "  [PASS] mkosi summary confirmed repository components: universe."
 
 MAX_ATTEMPTS=3
 ATTEMPT=1
@@ -195,9 +222,23 @@ qemu-img convert -f raw -O qcow2 -c "${RAW_IMAGE}" "${QCOW2_IMAGE}"
 rm -f "${RAW_IMAGE}"
 
 # 4. Generate Reproducibility Metadata & Build Manifest
-echo "[4/4] Obtaining signed InRelease digest and writing build-manifest.json..."
-SNAPSHOT_INRELEASE="https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/dists/resolute/InRelease"
-INRELEASE_SHA256="$(curl -s "${SNAPSHOT_INRELEASE}" | sha256sum | awk '{print $1}')"
+echo "[4/4] Obtaining signed InRelease digests and writing build-manifest.json..."
+SNAPSHOT_BASE="https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/dists"
+RESOLUTE_INRELEASE_SHA256="$(curl -s "${SNAPSHOT_BASE}/resolute/InRelease" | sha256sum | awk '{print $1}')"
+UPDATES_INRELEASE_SHA256="$(curl -s "${SNAPSHOT_BASE}/resolute-updates/InRelease" | sha256sum | awk '{print $1}')"
+SECURITY_INRELEASE_SHA256="$(curl -s "${SNAPSHOT_BASE}/resolute-security/InRelease" | sha256sum | awk '{print $1}')"
+
+if [[ -z "${RESOLUTE_INRELEASE_SHA256}" ]] || [[ ${#RESOLUTE_INRELEASE_SHA256} -ne 64 ]] || \
+   [[ -z "${UPDATES_INRELEASE_SHA256}" ]] || [[ ${#UPDATES_INRELEASE_SHA256} -ne 64 ]] || \
+   [[ -z "${SECURITY_INRELEASE_SHA256}" ]] || [[ ${#SECURITY_INRELEASE_SHA256} -ne 64 ]]; then
+    echo "FATAL: Failed to obtain valid InRelease SHA256 digests for all 3 snapshot pockets!" >&2
+    exit 1
+fi
+
+echo "  [PASS] Verified InRelease digests for all 3 pockets on snapshot 20261125T000000Z:"
+echo "    - resolute:          ${RESOLUTE_INRELEASE_SHA256}"
+echo "    - resolute-updates:  ${UPDATES_INRELEASE_SHA256}"
+echo "    - resolute-security: ${SECURITY_INRELEASE_SHA256}"
 
 QCOW2_SIZE="$(stat -c%s "${QCOW2_IMAGE}")"
 QCOW2_SHA256="$(sha256sum "${QCOW2_IMAGE}" | awk '{print $1}')"
@@ -223,9 +264,24 @@ cat << EOF > "${ARTIFACTS_DIR}/build-manifest.json"
     "service": "https://snapshot.ubuntu.com/ubuntu/",
     "snapshot_id": "20261125T000000Z",
     "suite": "resolute",
-    "pockets": ["resolute", "resolute-updates", "resolute-security"],
-    "inrelease_url": "${SNAPSHOT_INRELEASE}",
-    "inrelease_sha256": "${INRELEASE_SHA256}",
+    "pockets": [
+      {
+        "pocket": "resolute",
+        "inrelease_url": "https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/dists/resolute/InRelease",
+        "inrelease_sha256": "${RESOLUTE_INRELEASE_SHA256}"
+      },
+      {
+        "pocket": "resolute-updates",
+        "inrelease_url": "https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/dists/resolute-updates/InRelease",
+        "inrelease_sha256": "${UPDATES_INRELEASE_SHA256}"
+      },
+      {
+        "pocket": "resolute-security",
+        "inrelease_url": "https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/dists/resolute-security/InRelease",
+        "inrelease_sha256": "${SECURITY_INRELEASE_SHA256}"
+      }
+    ],
+    "inrelease_sha256": "${RESOLUTE_INRELEASE_SHA256}",
     "keyring": "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
     "signing_key_id": "F6ECB3766D410966EC30B072360AB4AFFE5DBE0F"
   },
@@ -254,5 +310,7 @@ echo "Phase 1.1.1 Build Complete!"
 echo "Artifact: ${QCOW2_IMAGE}"
 echo "Size: ${QCOW2_SIZE} bytes"
 echo "SHA256: ${QCOW2_SHA256}"
-echo "InRelease SHA256: ${INRELEASE_SHA256}"
+echo "InRelease SHA256 (resolute): ${RESOLUTE_INRELEASE_SHA256}"
+echo "InRelease SHA256 (resolute-updates): ${UPDATES_INRELEASE_SHA256}"
+echo "InRelease SHA256 (resolute-security): ${SECURITY_INRELEASE_SHA256}"
 echo "=========================================================="

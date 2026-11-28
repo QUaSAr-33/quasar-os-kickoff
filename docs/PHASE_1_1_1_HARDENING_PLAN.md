@@ -96,12 +96,15 @@ The test harness ([tests/vm/test-boot-hardened.sh](file:///home/admirer/workspac
 
 ---
 
-## 4. Engineering Area 3: Verified Snapshot Package Sourcing
+## 4. Engineering Area 3: Verified Snapshot Package Sourcing & Chroot Post-Installation
 
 ### 4.1 Verification of Ubuntu Snapshot `20261125T000000Z`
 Live HTTP queries against `https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/` confirmed:
-- **Suite & Pockets:** `resolute`, `resolute-updates`, `resolute-security` all return HTTP 200.
-- **Cryptographic Signing:** `dists/resolute/InRelease` is cryptographically signed by the Canonical Archive Automatic Signing Key.
+- **Suite & Pockets:** `resolute`, `resolute-updates`, `resolute-security` all return HTTP 200 with cryptographically signed `InRelease` digests.
+- **Archive InRelease Digests:**
+  - `resolute`: `45f95ce276cdba3e41870516a130e03c58b8b7a79e9546b0efe9e526d255740c`
+  - `resolute-updates`: `99b1ff5c82c5a40c74d6b163874eb8b82a9413d4d2aa386e9b782697548547d6`
+  - `resolute-security`: `e7ccce41e4e13320ea6e51b0b47c82fe23367c493207fd515eb4307575e9e61c`
 - **Core Packages Verified:**
   - `base-files` (v16ubuntu1)
   - `linux-image-generic` (Linux 7.0 ABI)
@@ -110,16 +113,29 @@ Live HTTP queries against `https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/`
   - `util-linux`, `coreutils`, `iproute2`
 
 ### 4.2 Configuration Specification
-`images/mkosi/mkosi.conf` is updated to:
+In APT and Debian/Ubuntu terminology, repository components (`main`, `universe`, `restricted`, `multiverse`) are distinct from release suites or pockets (`resolute`, `resolute-updates`, `resolute-security`). 
+
+Configuring release pocket names inside `Repositories=` causes APT to warn of invalid components. Furthermore, configuring a timestamped `Mirror=` without `Snapshot=` causes mkosi's internal resolver to leave `snapshot=None`, which falls back to live, unpinned queries against `security.ubuntu.com`.
+
+The correct, fully supported configuration uses mkosi's native snapshot directive:
 ```ini
 [Distribution]
 Distribution=ubuntu
 Release=resolute
-Mirror=https://snapshot.ubuntu.com/ubuntu/20261125T000000Z/
-Repositories=main,universe,resolute-updates,resolute-security
+Snapshot=20261125T000000Z
+Repositories=universe
 RepositoryKeyCheck=yes
 ```
-The build manifest will capture the snapshot ID, InRelease SHA-256 digest, and keyring fingerprint.
+Under this configuration:
+1. `mkosi` automatically includes component `main` and appends `universe`.
+2. `mkosi` generates three distinct DEB822 repository stanzas for `resolute`, `resolute-updates`, and `resolute-security`, populating each stanza with `Snapshot: 20261125T000000Z`.
+3. APT routes all package downloads—including security updates—deterministically through `snapshot.ubuntu.com`.
+4. The build manifest records the snapshot ID and cryptographic `InRelease` digests for all three pockets.
+
+### 4.3 Chroot Post-Installation Execution Context (`mkosi.postinst.chroot`)
+In mkosi v26, scripts named `mkosi.postinst` execute in the host sandbox outside the image chroot. While wrapper commands for `useradd` and `groupadd` redirect to the build root, native utilities such as `passwd` and `usermod` operate on host databases, failing with `passwd: user 'quasar' does not exist`.
+
+Appending the `.chroot` suffix (`images/mkosi/mkosi.postinst.chroot`) ensures the script runs inside the target rootfs environment (`/buildroot` mounted as `/`), allowing all account provisioning, group additions, password lockouts, and shadow verifications to execute natively against `/etc/passwd` and `/etc/shadow`.
 
 ---
 

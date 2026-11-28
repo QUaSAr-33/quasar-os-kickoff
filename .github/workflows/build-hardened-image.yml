@@ -81,6 +81,10 @@ jobs:
             curl \
             ca-certificates
 
+      - name: "Execute Unit Tests for Security Audit Logic"
+        run: |
+          python3 tests/unit/test_security_audit.py
+
       - name: "Execute Phase 1.1.1 Hardened Build"
         run: |
           ./scripts/build-image-hardened.sh

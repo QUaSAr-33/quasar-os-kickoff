@@ -1,0 +1,127 @@
+#!/bin/sh
+set -eu
+
+# QUASAR OS Phase 1.1.1 Chroot Post-Installation Script
+# Executes INSIDE the candidate image rootfs environment (via mkosi.postinst.chroot).
+# Ensures UEFI fallback binaries, creates user 'quasar' (UID 1000), enforces group memberships,
+# and locks passwords for both root and quasar accounts.
+
+# 1. Setup EFI fallback bootloader for UEFI
+mkdir -p /boot/EFI/BOOT /boot/EFI/systemd /boot/loader /boot/loader/entries
+if [ -f /usr/lib/systemd/boot/efi/systemd-bootx64.efi ]; then
+    cp -f /usr/lib/systemd/boot/efi/systemd-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI
+    cp -f /usr/lib/systemd/boot/efi/systemd-bootx64.efi /boot/EFI/systemd/systemd-bootx64.efi
+fi
+
+cat << 'EOF' > /boot/loader/loader.conf
+timeout 2
+console-mode max
+default quasar-*
+EOF
+
+# 2. Account Security & Identity Provisioning
+
+# Check if UID 1000 is already claimed by any non-quasar user
+EXISTING_UID_USER="$(getent passwd 1000 | cut -d: -f1 || true)"
+if [ -n "${EXISTING_UID_USER}" ] && [ "${EXISTING_UID_USER}" != "quasar" ]; then
+    echo "FATAL: UID 1000 is already owned by user '${EXISTING_UID_USER}', cannot create user 'quasar' with UID 1000!" >&2
+    exit 1
+fi
+
+# If user quasar already exists, verify its UID is exactly 1000
+if id -u quasar >/dev/null 2>&1; then
+    QUASAR_UID="$(id -u quasar)"
+    if [ "${QUASAR_UID}" != "1000" ]; then
+        echo "FATAL: User 'quasar' already exists but owns UID ${QUASAR_UID} instead of required UID 1000!" >&2
+        exit 1
+    fi
+fi
+
+# Ensure primary user group 'quasar' exists explicitly
+if ! getent group quasar >/dev/null 2>&1; then
+    if ! getent group 1000 >/dev/null 2>&1; then
+        groupadd -g 1000 quasar
+    else
+        groupadd quasar
+    fi
+fi
+
+# Create user quasar or update primary group if already created
+if ! id quasar >/dev/null 2>&1; then
+    useradd -m -u 1000 -g quasar -s /bin/bash quasar
+else
+    usermod -g quasar quasar
+fi
+
+# Ensure all required supplementary groups exist and enroll user quasar
+for grp in sudo adm dialout video plugdev; do
+    if ! getent group "${grp}" >/dev/null 2>&1; then
+        groupadd "${grp}"
+    fi
+done
+
+usermod -aG sudo,adm,dialout,video,plugdev quasar
+
+# 3. Permanent Credential Elimination & Account Lockdown
+# Lock passwords immediately; zero default or static passwords are permitted
+passwd -l quasar
+passwd -l root
+
+# 4. Rigorous In-Chroot Account Verification
+ROOT_UID="$(id -u root)"
+if [ "${ROOT_UID}" != "0" ]; then
+    echo "FATAL: Root user verification failed (UID=${ROOT_UID})!" >&2
+    exit 1
+fi
+
+VERIF_UID="$(id -u quasar)"
+if [ "${VERIF_UID}" != "1000" ]; then
+    echo "FATAL: User quasar verification failed (UID=${VERIF_UID})!" >&2
+    exit 1
+fi
+
+VERIF_GID_NAME="$(id -gn quasar)"
+if [ "${VERIF_GID_NAME}" != "quasar" ]; then
+    echo "FATAL: User quasar primary group is '${VERIF_GID_NAME}', expected 'quasar'!" >&2
+    exit 1
+fi
+
+for grp in sudo adm dialout video plugdev; do
+    if ! id -Gn quasar | tr ' ' '\n' | grep -qx "${grp}"; then
+        echo "FATAL: User quasar is not in group '${grp}'!" >&2
+        exit 1
+    fi
+done
+
+if [ ! -f /etc/shadow ]; then
+    echo "FATAL: /etc/shadow does not exist in rootfs!" >&2
+    exit 1
+fi
+
+ROOT_SHADOW="$(grep '^root:' /etc/shadow | cut -d: -f2)"
+if [ -z "${ROOT_SHADOW}" ]; then
+    echo "FATAL: Root entry missing from /etc/shadow!" >&2
+    exit 1
+fi
+case "${ROOT_SHADOW}" in
+    '!'*|'*'*) ;;
+    *)
+        echo "FATAL SECURITY DEFECT: Root account password is NOT locked (hash: ${ROOT_SHADOW})!" >&2
+        exit 1
+        ;;
+esac
+
+QUASAR_SHADOW="$(grep '^quasar:' /etc/shadow | cut -d: -f2)"
+if [ -z "${QUASAR_SHADOW}" ]; then
+    echo "FATAL: Quasar entry missing from /etc/shadow!" >&2
+    exit 1
+fi
+case "${QUASAR_SHADOW}" in
+    '!'*|'*'*) ;;
+    *)
+        echo "FATAL SECURITY DEFECT: Quasar account password is NOT locked (hash: ${QUASAR_SHADOW})!" >&2
+        exit 1
+        ;;
+esac
+
+echo "[PASS] In-chroot account configuration, group enrollment, and credential lockdown verified successfully."
